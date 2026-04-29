@@ -1,168 +1,175 @@
-import { useRef, useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
+import { useMemo, useState } from "react";
+import {
+  ResponsiveContainer,
+  ComposedChart,
+  Area,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+} from "recharts";
+
+type RrdPayload = {
+  meta: {
+    start: number;
+    step: number;
+  };
+  data: Array<Array<number | null>>;
+};
+
+type GraphPoint = {
+  time: string;
+  rxIn: number | null;
+  rxOut: number | null;
+};
+
+const SAMPLE_JSON = `{
+  "about": "RRDtool graph JSON output",
+  "meta": {
+    "start": 1777402200,
+    "end": 1777488600,
+    "step": 600,
+    "legend": ["Rx", "Rx", "", "", "", "", "", ""]
+  },
+  "data": [
+    [null, null, null, null, null, null, null, null],
+    [66980.8, 213843.1, 280823.9, 280823.9, -220529.5, -60183.7, -280713.2, -280713.2],
+    [92229.9, 301056.2, 393286.2, 393286.2, -307733.9, -85893.1, -393627.1, -393627.1],
+    [84868.6, 281617.5, 366486.2, 366486.2, -288518.6, -78233.8, -366752.6, -366752.6]
+  ]
+}`;
+
+const compact = new Intl.NumberFormat("es-MX", {
+  notation: "compact",
+  maximumFractionDigits: 2,
+});
+
+const formatBits = (value: number | null) => {
+  if (value === null) return "-";
+  return `${compact.format(value)} bps`;
+};
 
 const Index = () => {
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [showImage, setShowImage] = useState(true);
-  const navigate = useNavigate();
+  const [rawJson, setRawJson] = useState(SAMPLE_JSON);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleButtonClick = async () => {
-    setShowImage(false);
-
-    if (audioRef.current) {
-      try {
-        audioRef.current.currentTime = 0;
-        await audioRef.current.play();
-      } catch (error) {
-        console.log("Audio play failed:", error);
+  const chartData = useMemo<GraphPoint[]>(() => {
+    try {
+      const parsed = JSON.parse(rawJson) as RrdPayload;
+      if (!parsed?.meta?.start || !parsed?.meta?.step || !Array.isArray(parsed?.data)) {
+        throw new Error("Falta meta.start, meta.step o data[].");
       }
-    }
 
-    setTimeout(() => {
-      navigate("/i/demo");
-    }, 500);
-  };
+      const points = parsed.data.map((row, index) => {
+        const timestamp = (parsed.meta.start + index * parsed.meta.step) * 1000;
+        const date = new Date(timestamp);
+
+        return {
+          time: `${date.getUTCHours().toString().padStart(2, "0")}:${date
+            .getUTCMinutes()
+            .toString()
+            .padStart(2, "0")}`,
+          rxIn: row?.[0] ?? null,
+          rxOut: row?.[4] ? Math.abs(row[4]) : null,
+        };
+      });
+
+      setError(null);
+      return points;
+    } catch (parseError) {
+      setError(parseError instanceof Error ? parseError.message : "JSON inválido.");
+      return [];
+    }
+  }, [rawJson]);
+
+  const stats = useMemo(() => {
+    const inValues = chartData.map((point) => point.rxIn).filter((v): v is number => v !== null);
+    const outValues = chartData.map((point) => point.rxOut).filter((v): v is number => v !== null);
+
+    const avg = (values: number[]) =>
+      values.length ? values.reduce((acc, n) => acc + n, 0) / values.length : null;
+
+    return {
+      maxIn: inValues.length ? Math.max(...inValues) : null,
+      maxOut: outValues.length ? Math.max(...outValues) : null,
+      avgIn: avg(inValues),
+      avgOut: avg(outValues),
+    };
+  }, [chartData]);
 
   return (
-    <div className="min-h-screen flex items-center justify-center relative overflow-hidden">
-      {/* Background with gradient */}
-      <div className="absolute inset-0 bg-gradient-to-br from-rose-50 via-white to-red-50" />
+    <main className="min-h-screen bg-slate-950 text-slate-100 p-4 md:p-8">
+      <div className="mx-auto max-w-7xl grid gap-6 lg:grid-cols-2">
+        <section className="rounded-xl border border-slate-700 bg-slate-900 p-4">
+          <h1 className="text-2xl font-semibold mb-2">Traductor RRDtool → Gráficas</h1>
+          <p className="text-sm text-slate-400 mb-4">
+            Pega el JSON exportado por RRDtool. Se grafica Rx entrada (columna 0) y Rx salida
+            absoluta (columna 4).
+          </p>
+          <textarea
+            className="w-full h-[70vh] rounded-md bg-slate-950 border border-slate-700 p-3 font-mono text-xs"
+            value={rawJson}
+            onChange={(event) => setRawJson(event.target.value)}
+            spellCheck={false}
+          />
+          {error && <p className="text-rose-400 text-sm mt-3">Error: {error}</p>}
+        </section>
 
-      {/* Decorative elements */}
-      <div className="absolute top-0 right-0 w-96 h-96 bg-rose-200 rounded-full mix-blend-multiply filter blur-3xl opacity-20 -mr-20 -mt-20" />
-      <div className="absolute bottom-0 left-0 w-96 h-96 bg-red-200 rounded-full mix-blend-multiply filter blur-3xl opacity-20 -ml-20 -mb-20" />
-
-      {/* Image overlay - fades out on button click */}
-      {showImage && (
-        <motion.div
-          initial={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.8 }}
-          className="absolute inset-0 bg-contain bg-center bg-no-repeat md:bg-cover"
-          style={{
-            backgroundImage: "url(/src/assets/DSC00076_de_tamaño_grande.png)",
-          }}
-        >
-          <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-black/20 to-transparent" />
-        </motion.div>
-      )}
-
-      {/* Content */}
-      <motion.div
-        initial={{ opacity: 0, y: 30 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 1 }}
-        className="relative z-10 text-center max-w-3xl px-6 md:px-8"
-      >
-        {/* Decorative flourish top */}
-        <motion.div
-          initial={{ opacity: 0, y: -20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2, duration: 0.8 }}
-          className="mb-8 text-4xl tracking-widest text-rose-400"
-        >
-          ✦ ✦ ✦
-        </motion.div>
-
-        <motion.p
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3, duration: 0.8 }}
-          className="text-xs md:text-sm font-semibold tracking-[0.3em] uppercase text-rose-600 mb-6 font-montserrat"
-        >
-          Cordialmente invitamos
-        </motion.p>
-
-        <motion.h1
-          initial={{ opacity: 0, scale: 0.9 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ delay: 0.5, duration: 1.2 }}
-          className="text-7xl md:text-9xl mb-4 leading-none font-playfair font-light"
-          style={{
-            background: "linear-gradient(135deg, #dc2626 0%, #be123c 50%, #e11d48 100%)",
-            WebkitBackgroundClip: "text",
-            WebkitTextFillColor: "transparent",
-            backgroundClip: "text",
-          }}
-        >
-          Mis 15 Años
-        </motion.h1>
-
-        <motion.div
-          initial={{ scaleX: 0 }}
-          animate={{ scaleX: 1 }}
-          transition={{ delay: 0.8, duration: 0.8 }}
-          className="h-1 w-32 bg-gradient-to-r from-rose-300 via-red-400 to-rose-300 mx-auto mb-8 rounded-full"
-        />
-
-        <motion.p
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.9, duration: 0.8 }}
-          className="text-2xl md:text-4xl font-cormorant font-light italic text-rose-900 mb-2 leading-relaxed"
-        >
-          Eres uno de los afortunados!
-        </motion.p>
-
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.1, duration: 0.8 }}
-          className="text-sm md:text-base font-montserrat tracking-widest text-gray-600 mb-12 uppercase"
-        >
-          Celebra conmigo este momento especial
-        </motion.p>
-
-        <motion.button
-          initial={{ opacity: 0, y: 30 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.3, duration: 0.8 }}
-          onClick={handleButtonClick}
-          className="relative group inline-flex items-center justify-center px-10 md:px-16 py-5 md:py-6 text-white font-montserrat text-base md:text-lg font-semibold overflow-hidden transition-all duration-300 hover:scale-110 active:scale-95"
-          style={{
-            borderRadius: "50px",
-            letterSpacing: "0.05em",
-          }}
-        >
-          {/* Gradient background */}
-          <div className="absolute inset-0 bg-gradient-to-r from-red-500 via-rose-500 to-red-500 group-hover:from-red-600 group-hover:via-rose-600 group-hover:to-red-600 transition-all duration-500 rounded-full" />
-
-          {/* Shadow glow effect */}
-          <div className="absolute inset-0 rounded-full opacity-0 group-hover:opacity-100 transition-opacity duration-500 shadow-2xl shadow-red-500/50" />
-
-          {/* Shine effect */}
-          <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 rounded-full overflow-hidden">
-            <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white to-transparent opacity-30 -translate-x-full group-hover:translate-x-full transition-transform duration-1000" />
+        <section className="rounded-xl border border-slate-700 bg-slate-900 p-4 flex flex-col gap-4">
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-lg bg-slate-950 p-3 border border-slate-700">
+              <p className="text-slate-400">Promedio Rx In</p>
+              <p className="text-lg font-semibold">{formatBits(stats.avgIn)}</p>
+            </div>
+            <div className="rounded-lg bg-slate-950 p-3 border border-slate-700">
+              <p className="text-slate-400">Máximo Rx In</p>
+              <p className="text-lg font-semibold">{formatBits(stats.maxIn)}</p>
+            </div>
+            <div className="rounded-lg bg-slate-950 p-3 border border-slate-700">
+              <p className="text-slate-400">Promedio Rx Out</p>
+              <p className="text-lg font-semibold">{formatBits(stats.avgOut)}</p>
+            </div>
+            <div className="rounded-lg bg-slate-950 p-3 border border-slate-700">
+              <p className="text-slate-400">Máximo Rx Out</p>
+              <p className="text-lg font-semibold">{formatBits(stats.maxOut)}</p>
+            </div>
           </div>
 
-          {/* Text */}
-          <span className="relative z-10">Abre tu invitación</span>
-        </motion.button>
-
-        {/* Decorative flourish bottom */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 1.5, duration: 0.8 }}
-          className="mt-16 text-3xl tracking-widest text-rose-300"
-        >
-          ✦ ✦ ✦
-        </motion.div>
-      </motion.div>
-
-      {/* Audio element */}
-      <audio
-        ref={audioRef}
-        crossOrigin="anonymous"
-        preload="auto"
-      >
-        <source
-          src="https://raw.githubusercontent.com/Chiriwillo/elegant-invitations/main/Photograph.mp3"
-          type="audio/mpeg"
-        />
-      </audio>
-    </div>
+          <div className="h-[55vh] rounded-lg bg-slate-950 p-2 border border-slate-700">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                <XAxis dataKey="time" stroke="#94a3b8" minTickGap={24} />
+                <YAxis stroke="#94a3b8" tickFormatter={(value) => compact.format(value)} />
+                <Tooltip
+                  formatter={(value: number) => formatBits(value)}
+                  contentStyle={{ background: "#020617", border: "1px solid #334155" }}
+                />
+                <Legend />
+                <Area
+                  type="monotone"
+                  dataKey="rxIn"
+                  fill="#0ea5e9"
+                  stroke="#38bdf8"
+                  fillOpacity={0.25}
+                  name="Rx In"
+                />
+                <Line
+                  type="monotone"
+                  dataKey="rxOut"
+                  stroke="#f97316"
+                  dot={false}
+                  strokeWidth={2}
+                  name="Rx Out"
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      </div>
+    </main>
   );
 };
 
